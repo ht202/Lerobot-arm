@@ -1,0 +1,94 @@
+# Robometer: Scaling General-Purpose Robotic Reward Models via Trajectory Comparisons
+
+Robometer is a pre-trained reward model (4B parameters) trained on large-scale real robot videos to predict dense progress values.
+
+This guide covers how to instantiate and use Robometer in LeRobot for reward computation during RL training or evaluation.
+
+**Paper**: [Robometer: Scaling General-Purpose Robotic Reward Models via Trajectory Comparisons](https://arxiv.org/abs/2603.02115)
+
+**Models**: [robometer/Robometer-4B](https://huggingface.co/robometer/Robometer-4B)
+
+## Overview
+
+Robometer fine-tunes Qwen3-VL-4B-Instruct on their RBM-1M dataset. 
+Given a robot rollout video and a task description, the model generates a progress scores between 0 and 1 for each timestep of the vidoe.
+
+## Requirements
+
+```bash
+pip install "transformers>=4.51.0" qwen-vl-utils roboreason
+```
+
+## Quickstart
+
+```python
+import torch
+from lerobot.rewards.robometer.configuration_robometer import RobometerConfig
+from lerobot.rewards.robometer.modeling_robometer import RobometerModel
+
+config = RobometerConfig(
+    device="cuda",
+    image_key="observation.images.side",
+    task_key="observation.language_instruction", # if task_key is None, must provide task_instruction string: e.g., task_instruction="pick up the red cube"
+)
+model = RobometerModel(config)
+model.eval()
+
+# batch from your dataset or environment (with videos)
+batch = {
+    "observation.images.side": torch.rand(2, 8, 3, 84, 84),   # (B, T, C, H, W) - batch of 2 videos, each with 8 frames
+    "observation.language_instruction": [
+        "pick up the red cube",
+        "place the block on the tray",
+    ],
+}
+rewards = model.compute_reward(batch) 
+# tensor([[0.1404, 0.1278, 0.1569, 0.1777, 0.1788, 0.1907, 0.1687, 0.2079],
+#         [0.0410, 0.0332, 0.0513, 0.0881, 0.0556, 0.0640, 0.0784, 0.0859]])
+```
+
+## Configuration
+
+```python
+from lerobot.rewards.robometer.configuration_robometer import RobometerConfig
+
+config = RobometerConfig(
+    device="cuda",
+    image_key="observation.images.side",
+    task_key="observation.language_instruction", # if task_key is None, must provide task_instruction string: e.g., task_instruction="pick up the red cube"
+    num_reasoning_frames=10,  # the video is evenly downsampled to this number of frames before computing rewards
+)
+```
+
+## Using with the Factory
+
+```python
+from lerobot.rewards.factory import get_reward_model_class, make_reward_model_config
+
+cfg = make_reward_model_config("robometer", device="cuda")
+cls = get_reward_model_class("robometer")
+model = cls(cfg)
+```
+
+## Using with HIL-SERL / RL Training
+
+Pass the reward model config to the RL trainer. The model's `compute_reward()` is called at each environment step to provide dense rewards:
+
+```python
+from lerobot.rewards.factory import make_reward_model
+
+cfg = make_reward_model_config("robometer", device="cuda")
+reward_model = make_reward_model(cfg)
+
+# In your RL loop:
+rewards = reward_model.compute_reward(obs_batch)
+```
+
+## Notes (similar to RoboReward implementation)
+
+- **Inference only**: The VLM backbone is frozen. `forward()` raises `NotImplementedError`.
+  Fine-tuning support is planned as future work.
+- **Throughput**: Reward computation runs sequentially per batch item (one `generate()` call each).
+  For high-throughput RL, consider computing rewards asynchronously or at episode end rather than
+  every step.
+
