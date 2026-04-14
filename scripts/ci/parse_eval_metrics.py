@@ -19,15 +19,12 @@ Reads eval_info.json written by lerobot-eval --output_dir and extracts the
 key metrics needed by the health dashboard. Handles both single-task and
 multi-task eval output formats.
 
-NOTE: This script runs on the bare CI runner (not inside Docker), so it
-must use only Python stdlib modules. Do not add third-party imports.
-
 Usage:
     python scripts/ci/parse_eval_metrics.py \\
         --artifacts-dir /tmp/libero-artifacts \\
         --env libero \\
         --task libero_spatial \\
-        --policy pepijn223/smolvla_libero
+        --policy pepijn223/smolvla_robocerebra
 
 Writes <artifacts-dir>/metrics.json. The CI workflow then uploads this file
 as a GitHub Actions artifact named "<env>-metrics".
@@ -40,20 +37,6 @@ import json
 import math
 import sys
 from pathlib import Path
-
-
-def _safe_float(v: float | int | None) -> float | None:
-    if v is None:
-        return None
-    f = float(v)
-    return None if math.isnan(f) else f
-
-
-def _safe_int(v: float | int | None) -> int | None:
-    if v is None:
-        return None
-    f = float(v)
-    return None if math.isnan(f) else int(f)
 
 
 def _extract_metrics(info: dict) -> tuple[float | None, int | None, float | None, float | None]:
@@ -71,13 +54,12 @@ def _extract_metrics(info: dict) -> tuple[float | None, int | None, float | None
         n = agg.get("n_episodes")
         reward = agg.get("avg_sum_reward")
         eval_s = agg.get("eval_s")
-
         if pc is not None and not math.isnan(pc):
             return (
                 float(pc),
-                _safe_int(n),
-                _safe_float(reward),
-                _safe_float(eval_s),
+                int(n) if n is not None else None,
+                float(reward) if reward is not None else None,
+                float(eval_s) if eval_s is not None else None,
             )
 
     return None, None, None, None
@@ -90,7 +72,9 @@ def main() -> int:
     parser.add_argument("--artifacts-dir", required=True, help="Path to the mounted artifacts volume")
     parser.add_argument("--env", required=True, help="Environment name (e.g. libero)")
     parser.add_argument("--task", required=True, help="Task name (e.g. libero_spatial)")
-    parser.add_argument("--policy", required=True, help="Policy hub path (e.g. pepijn223/smolvla_libero)")
+    parser.add_argument(
+        "--policy", required=True, help="Policy hub path (e.g. pepijn223/smolvla_robocerebra)"
+    )
     args = parser.parse_args()
 
     artifacts_dir = Path(args.artifacts_dir)
@@ -113,17 +97,6 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    task_descriptions: dict[str, str] = {}
-    task_desc_path = artifacts_dir / "task_descriptions.json"
-    if task_desc_path.exists():
-        try:
-            task_descriptions = json.loads(task_desc_path.read_text())
-        except json.JSONDecodeError as exc:
-            print(
-                f"[parse_eval_metrics] Warning: could not parse task_descriptions.json: {exc}",
-                file=sys.stderr,
-            )
-
     metrics = {
         "env": args.env,
         "task": args.task,
@@ -132,7 +105,6 @@ def main() -> int:
         "n_episodes": n_episodes,
         "avg_sum_reward": avg_sum_reward,
         "eval_s": eval_s,
-        "task_descriptions": task_descriptions,
     }
 
     out_path = artifacts_dir / "metrics.json"
